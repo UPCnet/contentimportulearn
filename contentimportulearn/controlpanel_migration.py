@@ -146,8 +146,37 @@ def _apply_registry_values(registry, iface, values, skip=frozenset()):
     return imported, skipped
 
 
+# people_literal: el registro legacy guarda a veces el valor traducido del vocabulario
+# (nanomol "people", demoupcnet "personas") en lugar del token. Sin esto el Choice de
+# uShare6 lo rechaza, el campo se salta y queda "persones" por casualidad.
+PEOPLE_LITERAL_ALIASES = {
+    "persones": "persones",
+    "personas": "persones",
+    "people": "persones",
+    "participants": "participants",
+    "participantes": "participants",
+    "thinnkers": "thinnkers",
+    "thinkers": "thinnkers",
+    "collegiates": "collegiates",
+    "col·legiats": "collegiates",
+    "colegiados": "collegiates",
+    "who_is_who": "who_is_who",
+    "qui és qui": "who_is_who",
+    "quién es quién": "who_is_who",
+    "who is who": "who_is_who",
+}
+
+
+def _normalize_people_literal(value):
+    key = str(value or "").strip().lower()
+    return PEOPLE_LITERAL_ALIASES.get(key, value)
+
+
 def _normalize_ulearn_legacy(values):
     out = dict(values or {})
+
+    if out.get("people_literal"):
+        out["people_literal"] = _normalize_people_literal(out["people_literal"])
 
     if not out.get("html_title"):
         for lang_key in ("html_title_ca", "html_title_es", "html_title_en"):
