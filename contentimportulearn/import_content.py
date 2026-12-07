@@ -89,6 +89,21 @@ def fallback_title(content_id):
     return text[:1].upper() + text[1:]
 
 
+def drop_empty_attendees(item):
+    """Remove blank entries from an Event's ``attendees``.
+
+    uLearn5 kept a trailing ``""`` from its textarea widget; in plone.app.event
+    each attendee is a required ``TextLine``, so one blank entry made the whole
+    item fail to deserialize (enginyersbcn ``viatge-a-croacia``).
+    """
+    attendees = item.get("attendees")
+    if isinstance(attendees, (list, tuple)):
+        item["attendees"] = [
+            a for a in attendees if not isinstance(a, str) or a.strip()
+        ]
+    return item
+
+
 # map old to new views
 VIEW_MAPPING = {}
 
@@ -891,6 +906,7 @@ class CustomImportContent(ImportContent):
 
         # # drop empty creator
         item["creators"] = [i for i in item.get("creators", []) if i]
+        item = drop_empty_attendees(item)
 
         # uLearn5 exports Folders without title: provisional one from the id,
         # replaced by the real title when a child arrives (_restore_parent_title)
