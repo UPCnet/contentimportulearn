@@ -17,6 +17,9 @@ from ushare6_core.controlpanel.core import IUshare6CoreControlPanelSettings
 from ushare6_core.controlpanel.max import IMaxUISettings
 from ushare6_core.controlpanel.popup import IPopupSettings
 from ushare6_core.controlpanel.ulearn import IUlearnControlPanelSettings
+from ushare6_core.setuphandlers.various import (
+    sync_portal_language_from_ulearn_settings,
+)
 
 logger = getLogger(__name__)
 
@@ -210,6 +213,12 @@ def _analytics_from_ulearn_legacy(ulearn_values):
     return analytics
 
 
+def _sync_language_if_imported(imported):
+    """The site was set up in "ca" before the import: keep the client language."""
+    if "language" in imported:
+        sync_portal_language_from_ulearn_settings()
+
+
 def import_legacy_controlpanels(data):
     """Import export_controlpanels.json payload into uShare6 registry records."""
     panels = (data or {}).get("controlpanel") or {}
@@ -251,6 +260,7 @@ def import_legacy_controlpanels(data):
         skip=ULEARN_SKIP,
     )
     summary["ulearn"] = {"imported": imported, "skipped": skipped}
+    _sync_language_if_imported(imported)
 
     analytics_values = _analytics_from_ulearn_legacy(panels.get(LEGACY_ULEARN) or {})
     imported, skipped = _apply_registry_values(
