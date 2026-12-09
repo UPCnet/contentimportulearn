@@ -3,6 +3,7 @@
 
 import json
 import logging
+import transaction
 
 from plone import api
 from Products.Five import BrowserView
@@ -11,10 +12,42 @@ from ZPublisher.HTTPRequest import FileUpload
 logger = logging.getLogger(__name__)
 
 
-def import_user_catalog_entries(users, portal=None):
+def member_for_import(portal, user_id):
+    """Member for ``user_id`` without asking the user sources (LDAP).
+
+    ``api.user.get`` enumerates every PAS plugin, so with ``ldapexterns`` each
+    user costs ~3 LDAP searches over the VPN (~0.4 s, 45 min for 5,600
+    users). The exported users already exist in the legacy site, and profile
+    properties are written to ``mutable_properties`` anyway (it is the first
+    writable sheet), so the user is built from the PAS user factory plus that
+    sheet only: same stored data, no LDAP.
+    """
+    acl = portal.acl_users
+    user = acl._createUser(acl._getOb("plugins"), user_id, user_id)
+    user.addPropertysheet(
+        "mutable_properties", acl.mutable_properties.getPropertiesForUser(user)
+    )
+    return api.portal.get_tool("portal_membership").wrapUser(user)
+
+
+# Users per transaction. RelStorage locks every modified object at commit and
+# PostgreSQL only has ``max_locks_per_transaction`` (64) x ``max_connections``
+# (100) ~ 6,400 lock slots: re-importing a user that is already in the soups
+# touches ~290 stored objects (one node per property in each soup record plus
+# index buckets), so more than ~20 users per commit fails with "out of shared
+# memory" and nothing is saved.
+COMMIT_EVERY = 20
+
+
+def import_user_catalog_entries(
+    users, portal=None, commit_every=COMMIT_EVERY, progress=None
+):
     """Apply migration user properties to PAS + ``user_properties`` soup.
 
     ``users`` is a list of ``{"id": "<username>", "properties": {...}}``.
+    Commits every ``commit_every`` users (``None`` or 0: caller commits).
+    ``progress(done, total)`` is called every 500 users (Zope's console log
+    hides INFO, so scripts pass a ``print``).
     """
     from ushare6_core.utils import add_user_to_catalog
     from ushare6_core.utils import normalize_migration_user_properties
@@ -22,22 +55,26 @@ def import_user_catalog_entries(users, portal=None):
     portal = portal or api.portal.get()
     migrated = 0
     skipped = 0
-    for user in users or []:
+    total = len(users or [])
+    for position, user in enumerate(users or [], start=1):
+        if commit_every and position > 1 and (position - 1) % commit_every == 0:
+            transaction.commit()
+            if (position - 1) % 500 == 0:
+                logger.info("User catalog import: %s/%s", position - 1, total)
+                if progress:
+                    progress(position - 1, total)
         user_id = user.get("id")
         if not user_id:
             skipped += 1
             continue
         try:
-            existing = api.user.get(user_id)
-            if not existing:
-                skipped += 1
-                continue
             props = normalize_migration_user_properties(
                 user.get("properties") or {}, portal=portal
             )
             if not props:
                 skipped += 1
                 continue
+            existing = member_for_import(portal, user_id)
             existing.setMemberProperties(props)
             add_user_to_catalog(existing, props, overwrite=True)
             migrated += 1
@@ -48,7 +85,7 @@ def import_user_catalog_entries(users, portal=None):
         "ok": True,
         "migrated": migrated,
         "skipped": skipped,
-        "total": len(users or []),
+        "total": total,
     }
 
 
