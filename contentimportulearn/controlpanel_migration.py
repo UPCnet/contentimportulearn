@@ -81,6 +81,11 @@ BASE5_SKIP = frozenset(
         "create_group_type",
         "custom_editor_icons",
         "elasticsearch",
+        # Name of the client's user-properties utility: set by the ushare6
+        # client package on install. Legacy names can differ (demoupcnet:
+        # "user_properties_demo" vs "user_properties_demoupcnet"); importing
+        # it makes the profile fall back to the core fields.
+        "user_properties_extender",
     }
 )
 
