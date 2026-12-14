@@ -31,6 +31,25 @@ LEGACY_PORTLETS = "ulearn5.core.controlportlets.IPortletsSettings"
 LEGACY_MAIL = "plone.app.controlpanel.mail.IMailSchema"
 LEGACY_SITE = "plone.app.controlpanel.site.ISiteSchema"
 LEGACY_BLANQUERNA = "ulearn5.blanquerna.controlpanel.IBlanquernaSettings"
+LEGACY_MSAL = "ulearn5.collectivemsal.controlpanel.ICollectiveMsalSettings"
+LEGACY_MEDICHEM = "ulearn5.medichem.controlpanel.IMedichemSettings"
+
+# Paneles de un cliente: clave del export → (módulo, interfaz) en uShare6
+CLIENT_PANELS = (
+    ("msal", LEGACY_MSAL, "ushare6_collectivemsal.controlpanel",
+     "ICollectiveMsalSettings"),
+    ("medichem", LEGACY_MEDICHEM, "ushare6_medichem.controlpanel", "IMedichemSettings"),
+)
+
+# Plugin del login de Microsoft (acl_users/acl_msal): mismas propiedades que el legacy
+MSAL_PLUGIN_PROPERTIES = (
+    "CLIENT_ID",
+    "CLIENT_SECRET",
+    "AUTHORITY",
+    "REDIRECT_PATH",
+    "SCOPE",
+    "AUTOGROUPS",
+)
 
 # MAX connection + public site URL: keep values from create_site_import / customizeme.cfg.
 # Local migration: Mongo already has PRE contexts; @@import_all skips MAX sync and
@@ -109,9 +128,11 @@ def _schema_field_names(iface):
 
 
 def _ensure_registry_interface(registry, iface):
+    # check=False never fails: without check the records of an addon whose profile
+    # does not register them (Cornerstone in Medichem) were never created.
     try:
-        registry.forInterface(iface, check=False)
-    except Exception:
+        registry.forInterface(iface)
+    except KeyError:
         registry.registerInterface(iface)
 
 
@@ -224,6 +245,33 @@ def _sync_language_if_imported(imported):
         sync_portal_language_from_ulearn_settings()
 
 
+def _import_client_panel(registry, legacy_name, module, iface_name, values):
+    try:
+        iface = getattr(__import__(module, fromlist=[iface_name]), iface_name)
+    except ImportError:
+        logger.warning("Skipping %s — %s is not installed.", legacy_name, module)
+        return {"imported": [], "skipped": list(values)}
+    imported, skipped = _apply_registry_values(registry, iface, values)
+    return {"imported": imported, "skipped": skipped}
+
+
+def _import_msal_plugin(values):
+    """CLIENT_ID, CLIENT_SECRET, AUTHORITY… of acl_msal, as in the legacy ZMI."""
+    plugin = api.portal.get().acl_users.get("acl_msal")
+    if plugin is None:
+        logger.warning("Skipping acl_msal — ushare6_collectivemsal is not installed.")
+        return {"imported": [], "skipped": list(values)}
+    imported = []
+    skipped = []
+    for key, value in values.items():
+        if key not in MSAL_PLUGIN_PROPERTIES or value is None:
+            skipped.append(key)
+            continue
+        plugin.manage_changeProperties(**{key: value})
+        imported.append(key)
+    return {"imported": imported, "skipped": skipped}
+
+
 def import_legacy_controlpanels(data):
     """Import export_controlpanels.json payload into uShare6 registry records."""
     panels = (data or {}).get("controlpanel") or {}
@@ -304,6 +352,17 @@ def import_legacy_controlpanels(data):
                 blanquerna_values,
             )
             summary["blanquerna"] = {"imported": imported, "skipped": skipped}
+
+    for summary_key, legacy_name, module, iface_name in CLIENT_PANELS:
+        values = panels.get(legacy_name) or {}
+        if values:
+            summary[summary_key] = _import_client_panel(
+                registry, legacy_name, module, iface_name, values
+            )
+
+    msal_plugin = data.get("acl_msal") if data else None
+    if msal_plugin:
+        summary["acl_msal"] = _import_msal_plugin(msal_plugin)
 
     if panels.get(LEGACY_PORTLETS):
         logger.info(
