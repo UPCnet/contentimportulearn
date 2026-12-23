@@ -77,7 +77,6 @@ ULEARN_SKIP = frozenset(
         "gAnalytics_enabled",
         "gAnalytics_view_ID",
         "maxui_form_bg",
-        "nonvisibles",
         "quicklinks_icon",
         "quicklinks_literal",
         "quicklinks_table",
